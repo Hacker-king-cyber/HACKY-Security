@@ -1,33 +1,36 @@
 package com.hackyavi.security;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.net.NetworkInfo;
-import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.Gravity;
-import android.view.View;
-import android.view.ViewGroup;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.net.InetAddress;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
     private final int bg = Color.rgb(8, 14, 24);
@@ -36,10 +39,54 @@ public class MainActivity extends Activity {
     private final int blue = Color.rgb(67, 164, 255);
     private LinearLayout content;
     private TextView status;
+    private boolean onHomeScreen = true;
+    private OnBackInvokedCallback backCallback;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback = this::showHome;
+        }
         showHome();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (onHomeScreen && status != null) {
+            status.setText(networkSummary());
+        }
+    }
+
+    @Override protected void onDestroy() {
+        unregisterBackCallback();
+        super.onDestroy();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (!onHomeScreen) {
+            showHome();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void setOnHomeScreen(boolean isHome) {
+        onHomeScreen = isHome;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backCallback != null) {
+            if (isHome) {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+            } else {
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+            }
+        }
+    }
+
+    private void unregisterBackCallback() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+        }
     }
 
     private GradientDrawable rounded(int color) {
@@ -72,9 +119,34 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         LinearLayout page = column();
-        page.setPadding(dp(20), dp(22), dp(20), dp(28));
+        int baseLeft = dp(20);
+        int baseTop = dp(22);
+        int baseRight = dp(20);
+        int baseBottom = dp(28);
+        page.setPadding(baseLeft, baseTop, baseRight, baseBottom);
         page.setBackgroundColor(bg);
         scroll.setBackgroundColor(bg);
+        scroll.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            int left;
+            int top;
+            int right;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Insets bars = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                left = bars.left;
+                top = bars.top;
+                right = bars.right;
+                bottom = bars.bottom;
+            } else {
+                int[] legacy = legacySystemInsets(windowInsets);
+                left = legacy[0];
+                top = legacy[1];
+                right = legacy[2];
+                bottom = legacy[3];
+            }
+            page.setPadding(baseLeft + left, baseTop + top, baseRight + right, baseBottom + bottom);
+            return windowInsets;
+        });
 
         TextView brand = text("HACKY-AVI  /  OPEN SECURITY", 12, green, true);
         brand.setLetterSpacing(0.08f);
@@ -91,6 +163,17 @@ public class MainActivity extends Activity {
         content = page;
         scroll.addView(page);
         setContentView(scroll);
+        scroll.requestApplyInsets();
+    }
+
+    @SuppressWarnings("deprecation")
+    private int[] legacySystemInsets(WindowInsets insets) {
+        return new int[] {
+                insets.getSystemWindowInsetLeft(),
+                insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),
+                insets.getSystemWindowInsetBottom()
+        };
     }
 
     private void card(String title, String description, Runnable action) {
@@ -100,9 +183,9 @@ public class MainActivity extends Activity {
         TextView t = text(title, 17, green, true);
         TextView d = text(description, 13, Color.rgb(195, 211, 224), false);
         box.addView(t);
-        LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-1, -2);
-        dp.topMargin = dp(6);
-        box.addView(d, dp);
+        LinearLayout.LayoutParams descParams = new LinearLayout.LayoutParams(-1, -2);
+        descParams.topMargin = dp(6);
+        box.addView(d, descParams);
         if (action != null) {
             Button b = new Button(this);
             b.setText("OPEN TOOL");
@@ -130,7 +213,20 @@ public class MainActivity extends Activity {
         b.setOnClickListener(v -> showHome());
     }
 
+    private void openSettings(Intent primary) {
+        try {
+            startActivity(primary);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (ActivityNotFoundException | SecurityException fallbackError) {
+                Toast.makeText(this, "Unable to open Android Settings on this device.", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
     private void showHome() {
+        setOnHomeScreen(true);
         base("Phone security,\nmade understandable.", "A privacy-first toolkit. Checks run locally on your device.");
         status = text(networkSummary(), 13, Color.WHITE, false);
         status.setPadding(dp(14), dp(14), dp(14), dp(14));
@@ -163,16 +259,21 @@ public class MainActivity extends Activity {
         if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) type = "Wi-Fi";
         else if (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) type = "Mobile data";
         else if (c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) type = "Ethernet";
+        else if (c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) type = "VPN";
+        else if (c.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) type = "Bluetooth";
         return "●  Active network: " + type + "\nInternet capability: " +
                 (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ? "available" : "not reported");
     }
 
     private void showNetwork() {
+        setOnHomeScreen(false);
+        status = null;
         base("Network diagnostics", "Basic, read-only checks using Android's network APIs.");
         addParagraph(networkSummary());
         ConnectivityManager cm = (ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
-        if (cm != null && cm.getActiveNetwork() != null) {
-            NetworkCapabilities c = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        Network n = cm == null ? null : cm.getActiveNetwork();
+        if (cm != null && n != null) {
+            NetworkCapabilities c = cm.getNetworkCapabilities(n);
             if (c != null) {
                 addParagraph("Validated internet: " + yesNo(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)));
                 addParagraph("Metered network: " + yesNo(!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)));
@@ -185,20 +286,20 @@ public class MainActivity extends Activity {
     private String yesNo(boolean value) { return value ? "Yes" : "No"; }
 
     private void showPrivacy() {
+        setOnHomeScreen(false);
+        status = null;
         base("App privacy checker", "Android controls access to other apps. This tool opens system settings rather than bypassing those protections.");
-        card("Open app settings", "Review installed apps, permissions, battery use, and storage access in Android Settings.", () -> {
-            try { startActivity(new Intent(Settings.ACTION_APPLICATION_SETTINGS)); }
-            catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-        });
-        card("Special app access", "Review options such as notification access, display over other apps, and usage access when available.", () -> {
-            try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)); }
-            catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-        });
+        card("Open app settings", "Review installed apps, permissions, battery use, and storage access in Android Settings.",
+                () -> openSettings(new Intent(Settings.ACTION_APPLICATION_SETTINGS)));
+        card("Special app access", "Review options such as notification access, display over other apps, and usage access when available.",
+                () -> openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)));
         addParagraph("This app does not read private data from other apps or change their permissions automatically.");
         backButton();
     }
 
     private void showDns() {
+        setOnHomeScreen(false);
+        status = null;
         base("DNS & connection info", "Shows DNS server addresses exposed by Android for the current active network.");
         ConnectivityManager cm = (ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
         Network n = cm == null ? null : cm.getActiveNetwork();
@@ -211,9 +312,16 @@ public class MainActivity extends Activity {
             if (dns == null || dns.isEmpty()) {
                 addParagraph("DNS server addresses are not exposed for this network.");
             } else {
-                StringBuilder sb = new StringBuilder("DNS servers reported by Android:\n");
-                for (InetAddress address : dns) sb.append("• ").append(address.getHostAddress()).append("\n");
-                addParagraph(sb.toString());
+                StringBuilder sb = new StringBuilder("DNS servers reported by Android:");
+                boolean hasDns = false;
+                for (InetAddress address : dns) {
+                    String host = address == null ? null : address.getHostAddress();
+                    if (host != null && !host.isEmpty()) {
+                        sb.append("\n• ").append(host);
+                        hasDns = true;
+                    }
+                }
+                addParagraph(hasDns ? sb.toString() : "DNS server addresses are not exposed for this network.");
             }
             addParagraph("Private DNS mode and VPN routing can affect what these values mean. This is not packet capture and does not show every app's connections.");
         }
@@ -223,6 +331,8 @@ public class MainActivity extends Activity {
     private String safe(String s) { return (s == null || s.isEmpty()) ? "Not reported" : s; }
 
     private void showLab() {
+        setOnHomeScreen(false);
+        status = null;
         base("Cybersecurity learning lab", "Defensive fundamentals. Practise only on devices and networks you own or are authorized to assess.");
         card("1. DNS basics", "DNS translates names such as example.com into network addresses. A DNS resolver can see the domains it is asked to resolve, subject to encryption and caching.", null);
         card("2. Network permissions", "Android permissions and app sandboxing reduce what one app can access. Review permissions regularly and remove access an app does not need.", null);
@@ -233,6 +343,8 @@ public class MainActivity extends Activity {
     }
 
     private void showPassword() {
+        setOnHomeScreen(false);
+        status = null;
         base("Password strength checker", "Runs locally. Avoid entering a password you currently use for an important account; test with an example instead.");
         EditText input = new EditText(this);
         input.setSingleLine(true);
@@ -277,7 +389,7 @@ public class MainActivity extends Activity {
         if (symbol) score++;
         String rating = score <= 2 ? "Weak" : score <= 4 ? "Fair" : score <= 5 ? "Good" : "Stronger by these basic checks";
         String advice = p.length() < 12 ? "\nTry a longer passphrase." : "\nLength is a useful start.";
-        if (p.toLowerCase().matches(".*(password|qwerty|123456|letmein).*")) advice += "\nAvoid common words and sequences.";
+        if (p.toLowerCase(Locale.ROOT).matches("(?s).*(password|qwerty|123456|letmein).*")) advice += "\nAvoid common words and sequences.";
         return "Estimate: " + rating + "\nLength: " + p.length() + " characters" + advice + "\n\nThis simple score does not check known breached-password lists.";
     }
 
